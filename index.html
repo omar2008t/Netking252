@@ -20930,7 +20930,7 @@ function Fm(l, a) {
       1,
     ]),
     m = Ge(y, ht(-l.x, -l.y, -l.z)),
-    v = a < 1 ? 1.18 : Math.max(0.92, 1.18 - 0.2 * (a - 1)),
+    v = (a < 1 ? 1.18 : Math.max(0.92, 1.18 - 0.2 * (a - 1))) * (window.__FOVK || 1),
     h = 1 / Math.tan(v * 0.5),
     b = 0.04,
     H = 90,
@@ -23105,8 +23105,14 @@ function __lzMul(out, o, a, ao, b, bo) {
   }
 }
 function __lzPose(S, ci, time) {
+  __lzSample(S, ci, time);
+  __lzFinish(S);
+  return S.bones;
+}
+function __lzSample(S, ci, time) {
   var N = S.N, c = S.clips[ci], f = c.frames;
   if (!c) return S.bones;
+  if (!S.q) { S.q = new Float32Array(N * 4); S.qtr = [0, 0, 0]; }
   if (time < 0) time = 0;
   var ft = (time % c.dur) / c.dur * (f - 1);
   var i0 = Math.floor(ft), i1 = i0 + 1;
@@ -23128,7 +23134,16 @@ function __lzPose(S, ci, time) {
     } else {
       t[0] = tr[j * 3]; t[1] = tr[j * 3 + 1]; t[2] = tr[j * 3 + 2];
     }
+    S.q[j * 4] = x / ln; S.q[j * 4 + 1] = y / ln; S.q[j * 4 + 2] = z / ln; S.q[j * 4 + 3] = w / ln;
     __lzMat4(loc, j * 16, t, x / ln, y / ln, z / ln, w / ln);
+  }
+  S.qtr[0] = S.loc[12]; S.qtr[1] = S.loc[13]; S.qtr[2] = S.loc[14];
+}
+function __lzFinish(S) {
+  var N = S.N, loc = S.loc, q = S.q, par = S.parents;
+  for (var j = 0; j < N; j++) {
+    var t = (j === 0) ? S.qtr : [S.tr[j * 3], S.tr[j * 3 + 1], S.tr[j * 3 + 2]];
+    __lzMat4(loc, j * 16, t, q[j * 4], q[j * 4 + 1], q[j * 4 + 2], q[j * 4 + 3]);
   }
   var gl = S.glob, bones = S.bones, ibm = S.ibm;
   for (var j2 = 0; j2 < N; j2++) {
@@ -23190,6 +23205,146 @@ function __lzSkinCpu(S) {
   return S.cpu;
 }
 
+
+/* ---- grab hold: pose the arms and hands onto the player ---- */
+var __lzGrab = null, __lzGrabWho = null;
+function __lzQn(a) { var l = Math.sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]+a[3]*a[3])||1; return [a[0]/l,a[1]/l,a[2]/l,a[3]/l]; }
+function __lzQm(a, b) {
+  return [
+    a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],
+    a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
+    a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],
+    a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]
+  ];
+}
+function __lzQc(a) { return [-a[0],-a[1],-a[2],a[3]]; }
+function __lzQv(q, v) {
+  var x=q[0],y=q[1],z=q[2],w=q[3], vx=v[0],vy=v[1],vz=v[2];
+  var tx=2*(y*vz-z*vy), ty=2*(z*vx-x*vz), tz=2*(x*vy-y*vx);
+  return [vx+w*tx+(y*tz-z*ty), vy+w*ty+(z*tx-x*tz), vz+w*tz+(x*ty-y*tx)];
+}
+function __lzFromTo(u, v) {
+  var d = u[0]*v[0]+u[1]*v[1]+u[2]*v[2];
+  if (d < -0.999999) return [0,1,0,0];
+  var c = [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]];
+  return __lzQn([c[0],c[1],c[2],1+d]);
+}
+function __lzQsl(a, b, t) {
+  var d = a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3], s = d < 0 ? -1 : 1;
+  var x=a[0]+(b[0]*s-a[0])*t, y=a[1]+(b[1]*s-a[1])*t, z=a[2]+(b[2]*s-a[2])*t, w=a[3]+(b[3]*s-a[3])*t;
+  return __lzQn([x,y,z,w]);
+}
+function __lzQget(S, j) { var q = S.q, o = j*4; return [q[o],q[o+1],q[o+2],q[o+3]]; }
+function __lzQset(S, j, v) { var q = S.q, o = j*4; q[o]=v[0]; q[o+1]=v[1]; q[o+2]=v[2]; q[o+3]=v[3]; }
+function __lzBindQ(S) {
+  if (S.bq) return S.bq;
+  var N = S.N, bq = new Array(N), m = S.ibm;
+  for (var j = 0; j < N; j++) {
+    var o = j * 16;
+    var r00 = m[o], r10 = m[o+1], r20 = m[o+2];
+    var r01 = m[o+4], r11 = m[o+5], r21 = m[o+6];
+    var r02 = m[o+8], r12 = m[o+9], r22 = m[o+10];
+    var tr = r00 + r11 + r22, x, y, z, w;
+    if (tr > 0) {
+      var s2 = Math.sqrt(tr + 1) * 2;
+      w = 0.25 * s2; x = (r21 - r12) / s2; y = (r02 - r20) / s2; z = (r10 - r01) / s2;
+    } else if (r00 > r11 && r00 > r22) {
+      var s3 = Math.sqrt(1 + r00 - r11 - r22) * 2;
+      w = (r21 - r12) / s3; x = 0.25 * s3; y = (r01 + r10) / s3; z = (r02 + r20) / s3;
+    } else if (r11 > r22) {
+      var s4 = Math.sqrt(1 + r11 - r00 - r22) * 2;
+      w = (r02 - r20) / s4; x = (r01 + r10) / s4; y = 0.25 * s4; z = (r12 + r21) / s4;
+    } else {
+      var s5 = Math.sqrt(1 + r22 - r00 - r11) * 2;
+      w = (r10 - r01) / s5; x = (r02 + r20) / s5; y = (r12 + r21) / s5; z = 0.25 * s5;
+    }
+    bq[j] = __lzQn([x, y, z, w]);
+  }
+  S.bq = bq;
+  return bq;
+}
+function __lzGrip(S, w, g, a) {
+  var ca = Math.cos(a.ang || 0), sa = Math.sin(a.ang || 0), sc = window.__LZK || LZ_SCALE;
+  function toM(T) {
+    var dx = (T[0]-a.x)/sc, dy = T[1]/sc, dz = (T[2]-a.z)/sc;
+    return [ca*dx + sa*dz, dy, -sa*dx + ca*dz];
+  }
+  function dirM(T) { return [ca*T[0] + sa*T[2], T[1], -sa*T[0] + ca*T[2]]; }
+  var N = S.N, par = S.parents, wq = new Array(N), BQ = __lzBindQ(S);
+  for (var j = 0; j < N; j++) {
+    var q = __lzQget(S, j), p = par[j];
+    wq[j] = p < 0 ? q : __lzQm(wq[p], q);
+  }
+  var CH = [[7,8,9,[10,11,12],[13,14,15],[16,17,18],[19,20,21]],
+            [27,28,29,[30,31,32],[33,34,35],[36,37,38],[39,40,41]]];
+  var TG = [toM(g.tA), toM(g.tB)], POLE = [dirM(g.pA), dirM(g.pB)], CTR = toM(g.ctr);
+  for (var ci2 = 0; ci2 < 2; ci2++) {
+    var ch = CH[ci2], b0 = ch[0], b1 = ch[1], b2 = ch[2];
+    var all = [b0,b1,b2,ch[3][0],ch[3][1],ch[3][2],ch[4][0],ch[4][1],ch[4][2],ch[5][0],ch[5][1],ch[5][2],ch[6][0],ch[6][1],ch[6][2]];
+    var clip = [];
+    for (var k = 0; k < all.length; k++) clip.push(__lzQget(S, all[k]));
+    var sh = [S.glob[b0*16+12], S.glob[b0*16+13], S.glob[b0*16+14]];
+    var e0 = [S.glob[b1*16+12], S.glob[b1*16+13], S.glob[b1*16+14]];
+    var e1 = [S.glob[b2*16+12], S.glob[b2*16+13], S.glob[b2*16+14]];
+    var L1 = Math.hypot(e0[0]-sh[0], e0[1]-sh[1], e0[2]-sh[2]) || 0.4;
+    var L2 = Math.hypot(e1[0]-e0[0], e1[1]-e0[1], e1[2]-e0[2]) || 0.37;
+    var T = TG[ci2];
+    var d = [T[0]-sh[0], T[1]-sh[1], T[2]-sh[2]];
+    var dl = Math.hypot(d[0],d[1],d[2]) || 1e-6;
+    var dn = [d[0]/dl, d[1]/dl, d[2]/dl];
+    var dd = Math.min(dl, L1 + L2 - 0.004);
+    var aa = (L1*L1 - L2*L2 + dd*dd) / (2*dd);
+    var hh = Math.sqrt(Math.max(0, L1*L1 - aa*aa));
+    var P = POLE[ci2];
+    var pd = P[0]*dn[0]+P[1]*dn[1]+P[2]*dn[2];
+    var pp = [P[0]-dn[0]*pd, P[1]-dn[1]*pd, P[2]-dn[2]*pd];
+    var pl = Math.hypot(pp[0],pp[1],pp[2]) || 1;
+    var el = [sh[0]+dn[0]*aa+pp[0]/pl*hh, sh[1]+dn[1]*aa+pp[1]/pl*hh, sh[2]+dn[2]*aa+pp[2]/pl*hh];
+    var aw0 = wq[b0];
+    var cur = __lzQv(aw0, [0,1,0]);
+    var want = [el[0]-sh[0], el[1]-sh[1], el[2]-sh[2]];
+    var wl = Math.hypot(want[0],want[1],want[2]) || 1;
+    want = [want[0]/wl, want[1]/wl, want[2]/wl];
+    var dw0 = __lzQm(__lzFromTo(cur, want), aw0);
+    __lzQset(S, b0, __lzQm(__lzQc(wq[par[b0]]), dw0));
+    var aw1 = __lzQm(dw0, __lzQget(S, b1));
+    var cur1 = __lzQv(aw1, [0,1,0]);
+    var want1 = [T[0]-el[0], T[1]-el[1], T[2]-el[2]];
+    var wl1 = Math.hypot(want1[0],want1[1],want1[2]) || 1;
+    want1 = [want1[0]/wl1, want1[1]/wl1, want1[2]/wl1];
+    var dw1 = __lzQm(__lzFromTo(cur1, want1), aw1);
+    __lzQset(S, b1, __lzQm(__lzQc(dw0), dw1));
+    var aw2 = __lzQm(dw1, __lzQget(S, b2));
+    var cur2 = __lzQv(aw2, [0,1,0]);
+    var want2 = [CTR[0]-T[0], CTR[1]-T[1], CTR[2]-T[2]];
+    var wl2 = Math.hypot(want2[0],want2[1],want2[2]) || 1;
+    want2 = [want2[0]/wl2, want2[1]/wl2, want2[2]/wl2];
+    var dw2 = __lzQm(__lzFromTo(cur2, want2), aw2);
+    __lzQset(S, b2, __lzQm(__lzQc(dw1), dw2));
+    var curl = g.curl || 0.55;
+    for (var f = 3; f < 7; f++) {
+      var fch = ch[f];
+      for (var fi = 0; fi < 3; fi++) {
+        var fq = __lzQget(S, fch[fi]);
+        var ang = curl * (fi === 0 ? 0.75 : 1.0);
+        __lzQset(S, fch[fi], __lzQm(fq, [Math.sin(ang*0.5), 0, 0, Math.cos(ang*0.5)]));
+      }
+    }
+    for (var k2 = 0; k2 < all.length; k2++) {
+      var jj = all[k2];
+      __lzQset(S, jj, __lzQsl(clip[k2], __lzQget(S, jj), w));
+    }
+  }
+}
+function __lzPoseHold(S, ci, time, g, a) {
+  __lzSample(S, ci, time);
+  __lzFinish(S);
+  if (g.w > 0.001) {
+    __lzGrip(S, g.w, g, a); __lzFinish(S);
+    try { window.__HANDS = "h9 " + S.glob[9*16+12].toFixed(2) + "," + S.glob[9*16+13].toFixed(2) + "," + S.glob[9*16+14].toFixed(2) + " h29 " + S.glob[29*16+12].toFixed(2) + "," + S.glob[29*16+13].toFixed(2) + "," + S.glob[29*16+14].toFixed(2); } catch (e) {}
+  }
+  return S.bones;
+}
 /* ---- renderer dispatch ---- */
 function __lzDraw(l, model) {
   var S = LZ;
@@ -23242,9 +23397,12 @@ function __lzCreature(l, a) {
   __lzRegister(l);
   if (!a.__t) a.__t = { walk: 0, run: 0 };
   var ci = a.run ? 2 : 1;
-  __lzPose(S, ci, a.run ? a.__t.run : a.__t.walk);
+  var __gk = (__lzGrab && __lzGrab.on && a === __lzGrabWho) ? (__lzGrab.w || 0) : 0;
+  window.__LZK = LZ_SCALE * (1 + (__lzGrab && __lzGrab.grow ? __lzGrab.grow * __gk : 0));
+  if (__gk > 0) __lzPoseHold(S, 0, a.__t.walk, __lzGrab, a);
+  else __lzPose(S, ci, a.run ? a.__t.run : a.__t.walk);
   l.unit("sphere", new Float32Array([1.3, 0, 0, 0, 0, 0.03, 0, 0, 0, 0, 1.3, 0, a.x, 0.03, a.z, 1]), [0, 0, 0], null, null, 1, 0.42, false);
-  __lzDraw(l, __lzPlace(a.x, 0, a.z, a.ang || 0, LZ_SCALE));
+  __lzDraw(l, __lzPlace(a.x, 0, a.z, a.ang || 0, window.__LZK || LZ_SCALE));
   return true;
 }
 
@@ -28175,8 +28333,8 @@ function T2() {
       fz = -Math.cos(W.yaw),
       sx = -fz,
       sz = fx;
-    var md = 1.62;
-    for (var _d = 1.62; _d >= 1.05; _d -= 0.15) {
+    var md = 0.55;
+    for (var _d = 0.76; _d >= 0.66; _d -= 0.04) {
       if (!$(W.x + fx * _d, W.z + fz * _d, 0.45)) {
         md = _d;
         break;
@@ -28199,14 +28357,17 @@ function T2() {
         bestSide = _si;
       }
     }
+    var Sx = sx * bestSide, Sz = sz * bestSide;
+    var offX = 0, offZ = 0;
+    if (!$(W.x - Sx * 0.6, W.z - Sz * 0.6, 0.5)) { offX = -Sx * 0.6; offZ = -Sz * 0.6; }
     __gs = {
       t: 0,
       yaw: W.yaw,
       F: [fx, fz],
       S: [sx * bestSide, sz * bestSide],
-      W0: [W.x, W.z],
-      M0: [J.x, J.z],
-      M1: [W.x + fx * md, W.z + fz * md],
+      W0: [W.x + offX, W.z + offZ],
+      M0: [J.x + offX, J.z + offZ],
+      M1: [W.x + fx * md + offX, W.z + fz * md + offZ],
       M: [J.x, J.z],
       ph: 0,
       amp: 0,
@@ -28220,10 +28381,10 @@ function T2() {
       fling0: 0,
       done: 0,
       look: P.look,
-      root: [W.x - fx * 0.12, 0, W.z - fz * 0.12],
-      neck: [W.x, 1.47, W.z],
-      fling: [W.x, 1, W.z],
-      cam: { x: W.x, y: 1.25, z: W.z, yaw: W.yaw, pitch: 0 },
+      root: [W.x + offX - fx * 0.12, 0, W.z + offZ - fz * 0.12],
+      neck: [W.x + offX, 1.47, W.z + offZ],
+      fling: [W.x + offX, 1, W.z + offZ],
+      cam: { x: W.x + offX, y: 1.25, z: W.z + offZ, yaw: W.yaw, pitch: 0 },
     };
     J.ang = W.yaw;
   }
@@ -28256,7 +28417,7 @@ function T2() {
     var along = -0.12 + 0.22 * lp;
     var bx = s.W0[0] + F[0] * along,
       bz = s.W0[1] + F[1] * along,
-      by = 0.72 * lp,
+      by = 0.62 * lp,
       tilt = 0;
     if (th > 0) {
       var sx0 = s.W0[0] + F[0] * 0.1,
@@ -28265,7 +28426,7 @@ function T2() {
         lz = s.W0[1] + F[1] * 0.32;
       bx = sx0 + (lx - sx0) * su;
       bz = sz0 + (lz - sz0) * su;
-      by = 0.72 * (1 - su) + 0.45 * Math.sin(Math.PI * th);
+      by = 0.62 * (1 - su) + 0.35 * Math.sin(Math.PI * th);
       tilt = -(Math.PI / 2) * su;
       if (!s.fling0) {
         s.fling0 = 1;
@@ -28301,38 +28462,44 @@ function T2() {
     // Grip point: the front of the player's neck (between collar and chin), so the hand stays visible
     var nk = __figRot([0, 1.4, 0], tilt, yw);
     s.neck = [bx + nk[0] + F[0] * 0.2, by + nk[1], bz + nk[2] + F[1] * 0.2];
-    // 3rd-person side-back camera showing full lifted player body + monster with safe clearance
-    var tx = (bx + J.x) * 0.5,
-      tz = (bz + J.z) * 0.5,
-      ty = 1.12 + 0.36 * lp;
-    var cx = tx,
-      cz = tz;
-    var maxDist = 2.25;
-    for (var _r = 0.4; _r <= maxDist; _r += 0.14) {
-      var npx = tx + S[0] * (_r * 0.84) - F[0] * (_r * 0.54);
-      var npz = tz + S[1] * (_r * 0.84) - F[1] * (_r * 0.54);
-      if ($(npx, npz, 0.2)) {
-        break;
+    __lzGrabWho = J;
+    __lzGrab = {
+      on: 1,
+      w: (1 - su) * sm(t / 0.45),
+      ctr: [bx + F[0] * 0.30, by + 1.90, bz + F[1] * 0.30],
+      tA: [bx + S[0] * 0.14 + F[0] * 0.26, by + 2.10, bz + S[1] * 0.14 + F[1] * 0.26],
+      tB: [bx - S[0] * 0.14 + F[0] * 0.26, by + 2.10, bz - S[1] * 0.14 + F[1] * 0.26],
+      pA: [-S[0], -0.6, -S[1]],
+      pB: [S[0], -0.6, S[1]],
+      grow: 0.30,
+      curl: 0.62,
+    };
+    // camera: side 3/4 on the hold, both bodies in frame
+    var midX = (bx + J.x) * 0.5,
+      midZ = (bz + J.z) * 0.5;
+    var bestS = 1, bestD = -1;
+    for (var _sg = -1; _sg <= 1; _sg += 2) {
+      var _dd = 0;
+      for (var _r2 = 0.5; _r2 <= 2.2; _r2 += 0.1) {
+        var _px = midX + (S[0] * _sg * 0.97 - F[0] * 0.24) * _r2;
+        var _pz = midZ + (S[1] * _sg * 0.97 - F[1] * 0.24) * _r2;
+        if ($(_px, _pz, 0.26)) break;
+        _dd = _r2;
       }
-      cx = npx;
-      cz = npz;
+      if (_dd > bestD) { bestD = _dd; bestS = _sg; }
     }
-    // If side corridor was very tight, step back behind player along -F
-    if (Math.hypot(cx - J.x, cz - J.z) < 1.65) {
-      for (var _b = 0.6; _b <= 2.6; _b += 0.14) {
-        var bpx = bx - F[0] * _b + S[0] * 0.35,
-          bpz = bz - F[1] * _b + S[1] * 0.35;
-        if ($(bpx, bpz, 0.2)) break;
-        cx = bpx;
-        cz = bpz;
-      }
-    }
-    var cy = 1.18 + 0.12 * lp;
-    var cyaw = Math.atan2(-(tx - cx), -(tz - cz));
-    var cpitch = Math.atan2(
-      ty - cy,
-      Math.max(0.35, Math.hypot(tx - cx, tz - cz)),
-    );
+    var camDist = Math.max(1.4, Math.min(3.2, bestD));
+    var cx = midX + (S[0] * bestS * 0.97 - F[0] * 0.24) * camDist,
+      cz = midZ + (S[1] * bestS * 0.97 - F[1] * 0.24) * camDist;
+    var lookX = midX,
+      lookZ = midZ,
+      lookY = by + 1.5;
+    var cy = 1.95 + 0.05 * lp;
+    var _qx = midX + (S[0]*0.62 - F[0]*0.62) * 2.6, _qz = midZ + (S[1]*0.62 - F[1]*0.62) * 2.6;
+    if (!$(_qx, _qz, 0.24)) { cx = _qx; cz = _qz; cy = 2.55; }
+    var cyaw = Math.atan2(-(lookX - cx), -(lookZ - cz));
+    var cpitch = Math.atan2(lookY - cy, Math.max(0.35, Math.hypot(lookX - cx, lookZ - cz)));
+    window.__FOVK = 1.10;
     s.cam = { x: cx, y: cy, z: cz, yaw: cyaw, pitch: cpitch };
     var shk =
       t < 0.85
