@@ -23336,11 +23336,49 @@ function __lzGrip(S, w, g, a) {
     }
   }
 }
+
+/* ---- grab: neck + head turn to look at the player (spine bones 4,5) ---- */
+function __lzLook(S, g, a) {
+  var N = S.N, par = S.parents, wq = new Array(N), j, q, p;
+  for (j = 0; j < N; j++) { q = __lzQget(S, j); p = par[j]; wq[j] = p < 0 ? q : __lzQm(wq[p], q); }
+  var NK = 4, HD = 5, w = g.w || 0;
+  if (w < 0.002) return;
+  var ca = Math.cos(a.ang || 0), sa = Math.sin(a.ang || 0), sc = window.__LZK || LZ_SCALE;
+  function toM(T) { var dx = (T[0]-a.x)/sc, dy = T[1]/sc, dz = (T[2]-a.z)/sc; return [ca*dx + sa*dz, dy, -sa*dx + ca*dz]; }
+  var P = [S.glob[NK*16+12], S.glob[NK*16+13], S.glob[NK*16+14]];
+  var T = toM(g.look);
+  var d = [T[0]-P[0], T[1]-P[1], T[2]-P[2]];
+  var dl = Math.sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]) || 1e-6;
+  d = [d[0]/dl, d[1]/dl, d[2]/dl];
+  // body forward: model +Z in world (matches __lzPlace / toM above)
+  var fw = [-sa, 0, ca];
+  var yaw = Math.atan2(fw[2]*d[0] - fw[0]*d[2], fw[0]*d[0] + fw[2]*d[2]);
+  var YMAX = (window.__LZLOOK_YAW != null ? window.__LZLOOK_YAW : 2.02);
+  if (yaw > YMAX) yaw = YMAX; else if (yaw < -YMAX) yaw = -YMAX;
+  var hy = Math.sqrt(d[0]*d[0] + d[2]*d[2]) || 1e-6;
+  var pitch = Math.atan2(d[1], hy) * 0.6;
+  if (pitch > 0.5) pitch = 0.5; else if (pitch < -0.5) pitch = -0.5;
+  var qy = [0, Math.sin(yaw/2), 0, Math.cos(yaw/2)];
+  var ux = d[2]/hy, uz = -d[0]/hy, sp = Math.sin(-pitch/2), cp = Math.cos(pitch/2);
+  var qW = __lzQm([ux*sp, 0, uz*sp, cp], qy);
+  var ID = [0, 0, 0, 1];
+  var qA = __lzQsl(ID, qW, 0.55 * w);
+  var w4 = __lzQm(qA, wq[NK]);
+  __lzQset(S, NK, __lzQn(__lzQm(__lzQc(wq[par[NK]]), w4)));
+  var qB = __lzQsl(ID, qW, w);
+  var w5 = __lzQm(qB, wq[HD]);
+  __lzQset(S, HD, __lzQn(__lzQm(__lzQc(w4), w5)));
+  try {
+    window.__LOOK = "yaw " + (yaw*57.2958).toFixed(1) + " pit " + (pitch*57.2958).toFixed(1) + " head " +
+      S.glob[HD*16+12].toFixed(2) + "," + S.glob[HD*16+13].toFixed(2) + "," + S.glob[HD*16+14].toFixed(2);
+  } catch (e) {}
+}
 function __lzPoseHold(S, ci, time, g, a) {
   __lzSample(S, ci, time);
   __lzFinish(S);
   if (g.w > 0.001) {
     __lzGrip(S, g.w, g, a); __lzFinish(S);
+    __lzLook(S, g, a); __lzFinish(S);
     try { window.__HANDS = "h9 " + S.glob[9*16+12].toFixed(2) + "," + S.glob[9*16+13].toFixed(2) + "," + S.glob[9*16+14].toFixed(2) + " h29 " + S.glob[29*16+12].toFixed(2) + "," + S.glob[29*16+13].toFixed(2) + "," + S.glob[29*16+14].toFixed(2); } catch (e) {}
   }
   return S.bones;
@@ -28408,7 +28446,7 @@ function T2() {
     ];
     J.x = s.M[0];
     J.z = s.M[1];
-    J.ang = yw;
+    J.ang = yw + ((window.__LZ6 && window.__LZ6.fa) ? Math.PI : 0);
     s.reach = sm(t / 0.85);
     var lp = sm((t - 0.85) / 1.15);
     var tt = t - 4.1,
@@ -28466,13 +28504,14 @@ function T2() {
     __lzGrab = {
       on: 1,
       w: (1 - su) * sm(t / 0.45),
-      ctr: [bx + F[0] * 0.30, by + 1.90, bz + F[1] * 0.30],
-      tA: [bx + S[0] * 0.14 + F[0] * 0.26, by + 2.10, bz + S[1] * 0.14 + F[1] * 0.26],
-      tB: [bx - S[0] * 0.14 + F[0] * 0.26, by + 2.10, bz - S[1] * 0.14 + F[1] * 0.26],
+      ctr: [bx + F[0] * 0.04, by + 1.50, bz + F[1] * 0.04],
+      tA: [bx + S[0] * 0.13 + F[0] * 0.04, by + 1.54, bz + S[1] * 0.13 + F[1] * 0.04],
+      tB: [bx - S[0] * 0.13 + F[0] * 0.04, by + 1.54, bz - S[1] * 0.13 + F[1] * 0.04],
       pA: [-S[0], -0.6, -S[1]],
       pB: [S[0], -0.6, S[1]],
       grow: 0.30,
       curl: 0.62,
+      look: [bx + F[0] * 0.10, by + 2.30, bz + F[1] * 0.10],
     };
     // camera: side 3/4 on the hold, both bodies in frame
     var midX = (bx + J.x) * 0.5,
@@ -28496,11 +28535,33 @@ function T2() {
       lookY = by + 1.5;
     var cy = 1.95 + 0.05 * lp;
     var _qx = midX + (S[0]*0.62 - F[0]*0.62) * 2.6, _qz = midZ + (S[1]*0.62 - F[1]*0.62) * 2.6;
-    if (!$(_qx, _qz, 0.24)) { cx = _qx; cz = _qz; cy = 2.55; }
+    if (!$(_qx, _qz, 0.10)) { cx = _qx; cz = _qz; cy = 2.55; }
     var cyaw = Math.atan2(-(lookX - cx), -(lookZ - cz));
     var cpitch = Math.atan2(lookY - cy, Math.max(0.35, Math.hypot(lookX - cx, lookZ - cz)));
     window.__FOVK = 1.10;
     s.cam = { x: cx, y: cy, z: cz, yaw: cyaw, pitch: cpitch };
+    // fix6: tight close-up on the grip
+    (function () {
+      var P = window.__LZ6 || {};
+      var KD = (P.d != null ? P.d : 2.4), KF = (P.f != null ? P.f : 0.60);
+      var KA = (P.a != null ? P.a : 0);
+      var gx = bx + F[0] * 0.26, gy = by + 2.02, gz = bz + F[1] * 0.26;
+      var ddx = s.cam.x - gx, ddz = s.cam.z - gz;
+      var dd = Math.sqrt(ddx * ddx + ddz * ddz) || 1e-6;
+      var ux2 = ddx / dd, uz2 = ddz / dd;
+      var ca2 = Math.cos(KA), sa2 = Math.sin(KA);
+      var rx = ux2 * ca2 - uz2 * sa2, rz = ux2 * sa2 + uz2 * ca2;
+      var nx = gx + rx * KD, nz = gz + rz * KD;
+      if ($(nx, nz, 0.18)) { nx = gx + rx * (KD + 0.6); nz = gz + rz * (KD + 0.6); }
+      var ny = gy + (P.h != null ? P.h : -0.10);
+      var ly = gy + (P.ly != null ? P.ly : -0.15);
+      s.cam = {
+        x: nx, y: ny, z: nz,
+        yaw: Math.atan2(-(gx - nx), -(gz - nz)),
+        pitch: Math.atan2(ly - ny, Math.max(0.2, Math.hypot(gx - nx, gz - nz)))
+      };
+      window.__FOVK = KF;
+    })();
     var shk =
       t < 0.85
         ? 0.14
@@ -29096,7 +29157,7 @@ function T2() {
     Va = 0;
   function aa(d) {
     if (a.aborted) return;
-    const k = qr ? Math.min((d - qr) / 1e3, 0.05) : 0.016;
+    const k = (window.__DBG_DT != null) ? window.__DBG_DT : (qr ? Math.min((d - qr) / 1e3, 0.05) : 0.016);
     if (((qr = d), g.state === "start"))
       g.msgT > 0 && (g.msgT -= k) <= 0 && (Q("bigMsg").style.opacity = 0);
     else if (!Q("rot").classList.contains("on")) {
@@ -29125,6 +29186,11 @@ function T2() {
           ((g.t += k), Ft(k));
           break;
       }
+      if (window.__DBG_T != null) {
+        var __cur = (g.state === "grab") ? (__gs ? __gs.t : 0) : (__hosp ? __hosp.t : 0);
+        if (__cur >= window.__DBG_T - 1e-6) window.__DBG_DT = 0;
+        else if (__cur + window.__DBG_DT > window.__DBG_T) window.__DBG_DT = window.__DBG_T - __cur;
+      }
       ((g.state === "caught" || g.state === "grab") &&
         (Q("red").style.opacity = 0.7 + 0.16 * Math.sin(d / 90)),
         (g.state === "cine" || g.state === "hospEnd") &&
@@ -29133,6 +29199,24 @@ function T2() {
         ++za === 40 && (p.adaptResolution(Va / za), (Va = za = 0)),
         pi(k),
         Vt());
+    }
+    if (window.__DBG_SHEET) {
+      var __c2 = (g.state === "grab") ? (__gs ? __gs.t : 0) : (__hosp ? __hosp.t : 0);
+      if (!window.__DBG_TOOK && window.__DBG_T != null && __c2 >= window.__DBG_T - 1e-6) {
+        window.__DBG_TOOK = 1;
+        try {
+          var __inf = "";
+          try {
+            if (__gs) __inf = "cam " + __gs.cam.x.toFixed(2) + "," + __gs.cam.z.toFixed(2) + " J " + J.x.toFixed(2) + "," + J.z.toFixed(2) + " W " + W.x.toFixed(2) + "," + W.z.toFixed(2) + " F " + __gs.F[0].toFixed(2) + "," + __gs.F[1].toFixed(2) + " w " + (__lzGrab ? __lzGrab.w.toFixed(2) : "-");
+          } catch (e2) {}
+          window.__SHOTS.push([document.getElementById("gl").toDataURL("image/png"), window.__DBG_T, __inf]);
+        }
+        catch (e) { window.__SHOTS.push(["", window.__DBG_T, ""]); }
+        if (window.__DBG_SI + 1 < window.__DBG_SHEET.length) {
+          window.__DBG_SI++; window.__DBG_T = window.__DBG_SHEET[window.__DBG_SI];
+          window.__DBG_DT = 0.2; window.__DBG_TOOK = 0;
+        } else { window.__DBG_T = null; window.__DBG_DT = 0; __dbgSheet(); }
+      }
     }
     io = requestAnimationFrame(aa);
   }
@@ -29220,9 +29304,56 @@ function T2() {
     __KNCAM = __knCam(kx, kz, dx, dz, far ? 3.0 : 2.0, 0.30);
     document.title = 'PREV-OK';
   }
+  function __dbgSheet() {
+    var d = document.createElement("div");
+    var n = window.__SHOTS.length, cols = Math.ceil(Math.sqrt(n));
+    d.style.cssText = "position:fixed;left:0;top:0;z-index:99999;background:#000;display:grid;grid-auto-rows:1fr;grid-template-columns:repeat(" + cols + ",1fr);gap:2px;width:100vw;height:100vh";
+    for (var i = 0; i < n; i++) {
+      var cell = document.createElement("div");
+      cell.style.cssText = "position:relative;overflow:hidden;background:#111";
+      var im = new Image();
+      im.src = window.__SHOTS[i][0];
+      im.style.cssText = "width:100%;height:100%;object-fit:contain;display:block";
+      cell.appendChild(im);
+      var lb = document.createElement("div");
+      lb.textContent = "t=" + window.__SHOTS[i][1] + " " + (window.__SHOTS[i][2] || "") + " ERR:" + (window.__GERR || "none") + " " + (window.__HANDS || "");
+      lb.style.cssText = "position:absolute;left:4px;top:2px;color:#ff0;font:12px monospace";
+      cell.appendChild(lb);
+      d.appendChild(cell);
+    }
+    document.body.appendChild(d);
+  }
+  function __dbgInit() {
+    var h = location.href;
+    var mode = h.indexOf("__grab") > 0 ? "grab" : (h.indexOf("__end") > 0 ? "end" : null);
+    if (!mode) return;
+    var ms = h.match(/[?&]sheet=([0-9.,]+)/);
+    var mt = h.match(/[?&]t=([0-9.]+)/);
+    window.__LZ6 = {};
+    var _p = h.split("?")[1] || "";
+    _p.split("&").forEach(function (kv) {
+      var q2 = kv.split("=");
+      if (q2[0] === "d" || q2[0] === "f" || q2[0] === "a" || q2[0] === "h" || q2[0] === "ly" || q2[0] === "fa") window.__LZ6[q2[0]] = parseFloat(q2[1]);
+    });
+    window.__SHOTS = [];
+    window.__DBG_SHEET = ms ? ms[1].split(",").map(parseFloat) : null;
+    window.__DBG_SI = 0;
+    window.__DBG_TOOK = 0;
+    window.__DBG_T = window.__DBG_SHEET ? window.__DBG_SHEET[0] : (mt ? parseFloat(mt[1]) : null);
+    window.__DBG_DT = 0.2;
+    __monInit();
+    if (mode === "grab") {
+      g.state = "grab"; g.caughtT = 0; g.shake = 0;
+      try { __grabStart(); document.title = "GRAB-OK"; } catch (e) { document.title = "GRAB-ERR " + e; }
+    } else {
+      g.state = "play";
+      try { __hospStart(); document.title = "END-OK"; } catch (e) { document.title = "END-ERR " + e; }
+    }
+  }
   return (
     fn(),
     Rn(),
+    (__dbgInit(), 0),
     (location.href.indexOf('__mon') > 0
       ? __monInit()
       : location.href.indexOf('__char') > 0 || location.href.indexOf('_play') > 0
